@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rana Chat World</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#1a2540;--line:#293653;--text:#f4f7ff;--muted:#9eacc8;--accent:#7c6cff;--accent2:#24c7a5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top right,#20204b 0,#0b1020 42%);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+button,input{font:inherit}button{border:0;border-radius:12px;padding:12px 16px;background:var(--accent);color:white;font-weight:700;cursor:pointer}button.secondary{background:var(--panel2);border:1px solid var(--line)}button:disabled{opacity:.5}
+header{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:#0b1020dd;position:sticky;top:0;z-index:2}
+.brand{font-weight:900;letter-spacing:.3px;font-size:19px}.brand span{color:var(--accent2)}.small{font-size:12px;color:var(--muted)}
+main{max-width:1000px;margin:26px auto;padding:0 14px}
+.card{background:#121a2deF;border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 15px 50px #0005}
+.auth{max-width:440px;margin:8vh auto}.auth h1{margin:0 0 6px;font-size:28px}.auth p{color:var(--muted);margin-top:0}
+.tabs{display:flex;gap:8px;margin:18px 0}.tabs button{flex:1}
+input{width:100%;background:#0b1222;border:1px solid var(--line);border-radius:12px;padding:13px;color:var(--text);margin:6px 0 13px;outline:none}
+input:focus{border-color:var(--accent)}label{font-size:13px;color:var(--muted)}
+#status{min-height:22px;color:#ffd27d;font-size:13px;margin-top:10px}
+.chat-layout{display:grid;grid-template-columns:250px 1fr;gap:14px;min-height:70vh}
+.sidebar h3{margin:0 0 12px}.room{width:100%;text-align:left;background:transparent;border:1px solid transparent;color:var(--muted);margin:3px 0}.room.active{background:var(--panel2);border-color:var(--line);color:white}
+.chat{display:flex;flex-direction:column;min-height:70vh;padding:0;overflow:hidden}.chat-head{padding:17px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.messages{padding:16px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px;max-height:58vh}
+.msg{background:var(--panel2);border:1px solid var(--line);padding:11px 13px;border-radius:14px;max-width:88%;align-self:flex-start;overflow-wrap:anywhere}.msg.mine{align-self:flex-end;background:#302a68}.meta{font-size:12px;color:#b7c3df;margin-bottom:5px}.msg p{margin:0;white-space:pre-wrap}.reply-ref{font-size:12px;color:#c9c1ff;border-left:2px solid var(--accent2);padding-left:8px;margin-bottom:7px}
+.composer{padding:14px;border-top:1px solid var(--line)}.compose-row{display:flex;gap:8px}.compose-row input{margin:0;min-width:0}.compose-row button{white-space:nowrap}
+#replybar{display:none;color:#c9c1ff;font-size:12px;margin-bottom:8px}
+.hidden{display:none!important}.hint{color:var(--muted);font-size:12px;line-height:1.5}
+@media(max-width:700px){.chat-layout{grid-template-columns:1fr}.sidebar{min-height:auto}.room-list{display:flex;overflow:auto;gap:6px}.room{white-space:nowrap;width:auto}.chat{min-height:65vh}.messages{max-height:48vh}.card{padding:15px}}
+</style>
+</head>
+<body>
+<header><div><div class="brand">RANA <span>CHAT WORLD</span></div><div class="small">Connect · Chat · Share</div></div><button id="logout" class="secondary hidden">Log out</button></header>
+<main>
+<section id="authbox" class="card auth">
+<h1>Welcome 👋</h1><p>Sign in or create your Rana Chat World account.</p>
+<div class="tabs"><button id="showlogin">Log in</button><button id="showsignup" class="secondary">Sign up</button></div>
+<form id="authform">
+<div id="namewrap" class="hidden"><label>Username</label><input id="username" maxlength="24" autocomplete="username" placeholder="Choose a username"></div>
+<label>Email</label><input id="email" type="email" required autocomplete="email" placeholder="you@example.com">
+<label>Password</label><input id="password" type="password" required minlength="6" autocomplete="current-password" placeholder="At least 6 characters">
+<button id="authsubmit" type="submit" style="width:100%">Log in</button>
+</form><div id="status"></div>
+<p class="hint">Use an email address you can access. If email confirmation is enabled, verify the message Supabase sends before logging in.</p>
+</section>
+<section id="chatapp" class="chat-layout hidden">
+<aside class="card sidebar"><h3>Chat rooms</h3><div id="roomlist" class="room-list"></div><hr style="border-color:var(--line);margin:16px 0"><button id="newroom" class="secondary" style="width:100%">＋ Create room</button><p class="hint">Public rooms are visible to signed-in members. Keep personal information private.</p></aside>
+<section class="card chat"><div class="chat-head"><div><strong id="roomtitle">General</strong><div class="small" id="roomdesc">Community chat</div></div><span class="small" id="whoami"></span></div>
+<div id="messages" class="messages"></div>
+<div class="composer"><div id="replybar"></div><div class="compose-row"><input id="messageinput" maxlength="2000" placeholder="Write a message…" autocomplete="off"><button id="send">Send</button></div><div class="hint">Be respectful. Do not post passwords, phone numbers, addresses, or other private information.</div></div></section>
+</section>
+</main>
+<script>
+const SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
+const SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_SB_PUBLISHABLE_KEY_HERE";
+const $ = id => document.getElementById(id);
+let client, mode="login", currentUser=null, currentRoom=null, replyTo=null, channel=null;
+function status(message){$("status").textContent=message}
+function setupClient(){
+ if(SUPABASE_URL.includes("PASTE_") || SUPABASE_PUBLISHABLE_KEY.includes("PASTE_")){
+  status("Website setup needed: add your Supabase Project URL and publishable key in the code first."); return false;
+ }
+ client=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY); return true;
+}
+function setMode(next){mode=next;$("namewrap").classList.toggle("hidden",mode!=="signup");$("authsubmit").textContent=mode==="signup"?"Create account":"Log in";$("showlogin").classList.toggle("secondary",mode!=="login");$("showsignup").classList.toggle("secondary",mode!=="signup");status("")}
+$("showlogin").onclick=()=>setMode("login");$("showsignup").onclick=()=>setMode("signup");
+$("authform").onsubmit=async e=>{
+ e.preventDefault(); if(!client && !setupClient())return;
+ const email=$("email").value.trim(), password=$("password").value, username=$("username").value.trim();
+ try{
+  if(mode==="signup"){
+   if(username.length<3){status("Username must be at least 3 characters.");return}
+   const {data,error}=await client.auth.signUp({email,password,options:{data:{username}}});
+   if(error)throw error;
+   status(data.session?"Account created.":"Account created. Check your email to confirm, then log in.");
+  }else{
+   const {error}=await client.auth.signInWithPassword({email,password});if(error)throw error;
+  }
+ }catch(err){status(err.message||"Something went wrong.")}
+};
+async function ensureGeneralRoom(){
+ let {data,error}=await client.from("rooms").select("*").eq("is_public",true).order("created_at").limit(1);
+ if(error)throw error;
+ if(data.length)return data[0];
+ const made=await client.from("rooms").insert({name:"General",description:"The main community room",is_public:true,created_by:currentUser.id}).select().single();
+ if(made.error)throw made.error;return made.data;
+}
+async function loadRooms(){
+ const {data,error}=await client.from("rooms").select("*").order("created_at");if(error)throw error;
+ $("roomlist").innerHTML="";
+ data.forEach(room=>{const b=document.createElement("button");b.className="room"+(currentRoom&&currentRoom.id===room.id?" active":"");b.textContent=(room.is_public?"# ":"🔒 ")+room.name;b.onclick=()=>selectRoom(room);$("roomlist").appendChild(b)});
+}
+async function selectRoom(room){
+ currentRoom=room;$("roomtitle").textContent=room.name;$("roomdesc").textContent=room.description|| (room.is_public?"Public room":"Private room");
+ await loadRooms();await loadMessages();
+ if(channel)await client.removeChannel(channel);
+ channel=client.channel("room-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"messages",filter:"room_id=eq."+room.id},()=>loadMessages()).subscribe();
+}
+async function loadMessages(){
+ if(!currentRoom)return;
+ const {data,error}=await client.from("messages").select("*").eq("room_id",currentRoom.id).order("created_at",{ascending:true}).limit(100);
+ if(error){$("messages").textContent=error.message;return}
+ const ids=[...new Set((data||[]).map(m=>m.sender_id))];
+ let profiles={};if(ids.length){const p=await client.from("profiles").select("id,username").in("id",ids);(p.data||[]).forEach(x=>profiles[x.id]=x.username)}
+ const byId={};(data||[]).forEach(m=>byId[m.id]=m);
+ $("messages").innerHTML="";
+ (data||[]).forEach(m=>{
+  const el=document.createElement("div");el.className="msg"+(m.sender_id===currentUser.id?" mine":"");
+  const meta=document.createElement("div");meta.className="meta";meta.textContent=(profiles[m.sender_id]||"Member")+" · "+new Date(m.created_at).toLocaleString();
+  el.appendChild(meta);
+  if(m.reply_to&&byId[m.reply_to]){const r=document.createElement("div");r.className="reply-ref";r.textContent="Replying to: "+byId[m.reply_to].content.slice(0,100);el.appendChild(r)}
+  const p=document.createElement("p");p.textContent=m.content;el.appendChild(p);
+  const rb=document.createElement("button");rb.className="secondary";rb.style.cssText="padding:5px 9px;margin-top:8px;font-size:11px";rb.textContent="Reply";rb.onclick=()=>{replyTo=m;$("replybar").style.display="block";$("replybar").textContent="Replying to "+(profiles[m.sender_id]||"Member")+": "+m.content.slice(0,70)+"  ·  Cancel";$("replybar").onclick=()=>{replyTo=null;$("replybar").style.display="none"}};el.appendChild(rb);
+  $("messages").appendChild(el);
+ });
+ $("messages").scrollTop=$("messages").scrollHeight;
+}
+$("send").onclick=sendMessage;$("messageinput").addEventListener("keydown",e=>{if(e.key==="Enter")sendMessage()});
+async function sendMessage(){
+ const content=$("messageinput").value.trim();if(!content||!currentRoom)return;
+ $("send").disabled=true;
+ const result=await client.from("messages").insert({room_id:currentRoom.id,sender_id:currentUser.id,content,reply_to:replyTo?replyTo.id:null});
+ $("send").disabled=false;
+ if(result.error){alert(result.error.message);return}
+ $("messageinput").value="";replyTo=null;$("replybar").style.display="none";await loadMessages();
+}
+$("newroom").onclick=async()=>{
+ const name=prompt("Room name (3–30 characters):");if(!name||name.trim().length<3)return;
+ const isPublic=confirm("Make this a PUBLIC room? Choose Cancel for a private room.");
+ const {data,error}=await client.from("rooms").insert({name:name.trim().slice(0,30),description:isPublic?"Public community room":"Private room",is_public:isPublic,created_by:currentUser.id}).select().single();
+ if(error){alert(error.message);return}
+ if(!isPublic){const add=await client.from("room_members").insert({room_id:data.id,user_id:currentUser.id});if(add.error){alert(add.error.message);return}}
+ await selectRoom(data);
+};
+async function showApp(user){
+ currentUser=user;$("authbox").classList.add("hidden");$("chatapp").classList.remove("hidden");$("logout").classList.remove("hidden");
+ $("whoami").textContent="Signed in"; 
+ try{const room=await ensureGeneralRoom();await selectRoom(room)}catch(e){$("messages").textContent="Could not load rooms: "+e.message}
+}
+$("logout").onclick=async()=>{if(channel)await client.removeChannel(channel);await client.auth.signOut();location.reload()};
+if(setupClient()){
+ client.auth.getSession().then(({data})=>{if(data.session)showApp(data.session.user)});
+ client.auth.onAuthStateChange((_event,session)=>{if(session&&!currentUser)showApp(session.user)});
+}
+</script>
+</body></html>
