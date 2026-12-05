@@ -43,7 +43,12 @@ input:focus{border-color:var(--accent)}label{font-size:13px;color:var(--muted)}
 <p class="hint">Use an email address you can access. If email confirmation is enabled, verify the message Supabase sends before logging in.</p>
 </section>
 <section id="chatapp" class="chat-layout hidden">
-<aside class="card sidebar"><h3>Chat rooms</h3><div id="roomlist" class="room-list"></div><hr style="border-color:var(--line);margin:16px 0"><button id="newroom" class="secondary" style="width:100%">＋ Create room</button><p class="hint">Public rooms are visible to signed-in members. Keep personal information private.</p></aside>
+<aside class="card sidebar"><h3>Chat rooms</h3><div id="roomlist" class="room-list"></div><hr style="border-color:var(--line);margin:16px 0">
+<h3>Personal Chats</h3>
+<input id="usersearch" placeholder="Search username">
+<button id="startchat" class="secondary" style="width:100%">＋ Start Chat</button>
+<div id="privatechatlist"></div>
+ <hr style="border-color:var(--line);margin:16px 0"><button id="newroom" class="secondary" style="width:100%">＋ Create room</button><p class="hint">Public rooms are visible to signed-in members. Keep personal information private.</p></aside>
 <section class="card chat"><div class="chat-head"><div><strong id="roomtitle">General</strong><div class="small" id="roomdesc">Community chat</div></div><span class="small" id="whoami"></span></div>
 <div id="messages" class="messages"></div>
 <div class="composer"><div id="replybar"></div><div class="compose-row"><input id="messageinput" maxlength="2000" placeholder="Write a message…" autocomplete="off"><button id="send">Send</button></div><div class="hint">Be respectful. Do not post passwords, phone numbers, addresses, or other private information.</div></div></section>
@@ -77,7 +82,118 @@ $("authform").onsubmit=async e=>{
   }
  }catch(err){status(err.message||"Something went wrong.")}
 };
-async function ensureGeneralRoom(){
+let currentPrivateChat = null;
+
+async function loadPrivateChats(){
+  const {data,error}=await client.from("private_chats")
+    .select("*")
+    .or(`user1_id.eq.${currentUser.id},user2_id.eq.${currentUser.id}`);
+
+  if(error){console.log(error.message);return}
+
+  const ids=[...new Set(data.map(c=>c.user1_id===currentUser.id?c.user2_id:c.user1_id))];
+  const box=$("privatechatlist");
+  box.innerHTML="";
+
+  if(!ids.length){
+    box.textContent="No personal chats yet";
+    return;
+  }
+
+  const p=await client.from("profiles").select("id,username").in("id",ids);
+
+  data.forEach(chat=>{
+    const other=chat.user1_id===currentUser.id?chat.user2_id:chat.user1_id;
+    const profile=(p.data||[]).find(x=>x.id===other);
+    const b=document.createElement("button");
+    b.className="room";
+    b.textContent="💬 "+(profile?.username||"Member");
+    b.onclick=()=>selectPrivateChat(chat,profile?.username||"Member");
+    box.appendChild(b);
+  });
+}
+
+async function selectPrivateChat(chat,username){
+  currentPrivateChat=chat;
+  currentRoom=null;
+  $("roomtitle").textContent=username;
+  $("roomdesc").textContent="Personal private chat";
+  $("replybar").style.display="none";
+  await loadPrivateMessages();
+}
+
+async function loadPrivateMessages(){
+  if(!currentPrivateChat)return;
+  const {data,error}=await client.from("private_messages")
+    .select("*")
+    .eq("chat_id",currentPrivateChat.id)
+    .order("created_at",{ascending:true});
+
+  if(error){$("messages").textContent=error.message;return}
+
+  $("messages").innerHTML="";
+  const ids=[...new Set((data||[]).map(m=>m.sender_id))];
+  const p=await client.from("profiles").select("id,username").in("id",ids);
+  const names={};
+  (p.data||[]).forEach(x=>names[x.id]=x.username);
+
+  (data||[]).forEach(m=>{
+    const el=document.createElement("div");
+    el.className="msg"+(m.sender_id===currentUser.id?" mine":"");
+    const meta=document.createElement("div");
+    meta.className="meta";
+    meta.textContent=(names[m.sender_id]||"Member")+" · "+new Date(m.created_at).toLocaleString();
+    const msg=document.createElement("p");
+    msg.textContent=m.content;
+    el.append(meta,msg);
+    $("messages").appendChild(el);
+  });
+  $("messages").scrollTop=$("messages").scrollHeight;
+ }
+async function startPrivateChat(){
+  const username=$("usersearch").value.trim();
+  if(!username){alert("Enter a username");return}
+
+  const {data:user,error}=await client.from("profiles")
+    .select("id,username")
+    .ilike("username",username)
+    .neq("id",currentUser.id)
+    .maybeSingle();
+
+  if(error||!user){
+    alert("User not found. Check the username.");
+    return;
+  }
+
+  const a=currentUser.id;
+  const b=user.id;
+
+  const {data:chats,error:chatError}=await client
+    .from("private_chats")
+    .select("*")
+    .or(`and(user1_id.eq.${a},user2_id.eq.${b}),and(user1_id.eq.${b},user2_id.eq.${a})`);
+
+  if(chatError){alert(chatError.message);return}
+
+  let chat=chats[0];
+
+  if(!chat){
+    const result=await client.from("private_chats")
+      .insert({user1_id:a,user2_id:b})
+      .select()
+      .single();
+
+    if(result.error){alert(result.error.message);return}
+    chat=result.data;
+  }
+
+  $("usersearch").value="";
+  await loadPrivateChats();
+  await selectPrivateChat(chat,user.username);
+}
+
+$("startchat").onclick=startPrivateChat;
+ async function ensureGeneralRoom(){
  let {data,error}=await client.from("rooms").select("*").eq("is_public",true).order("created_at").limit(1);
  if(error)throw error;
  if(data.length)return data[0];
@@ -134,7 +250,7 @@ $("newroom").onclick=async()=>{
 async function showApp(user){
  currentUser=user;$("authbox").classList.add("hidden");$("chatapp").classList.remove("hidden");$("logout").classList.remove("hidden");
  $("whoami").textContent="Signed in"; 
- try{const room=await ensureGeneralRoom();await selectRoom(room)}catch(e){$("messages").textContent="Could not load rooms: "+e.message}
+ try{const room=await ensureGeneralRoom();await selectRoom(room);await loadPrivateChats()}catch(e){$("messages").textContent="Could not load rooms: "+e.message}
 }
 $("logout").onclick=async()=>{if(channel)await client.removeChannel(channel);await client.auth.signOut();location.reload()};
 if(setupClient()){
