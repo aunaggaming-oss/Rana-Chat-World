@@ -212,24 +212,119 @@ currentRoom=room;$("roomtitle").textContent=room.name;
  if(channel)await client.removeChannel(channel);
  channel=client.channel("room-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"messages",filter:"room_id=eq."+room.id},()=>loadMessages()).subscribe();
 }
+
 async function loadMessages(){
  if(!currentRoom)return;
- const {data,error}=await client.from("messages").select("*").eq("room_id",currentRoom.id).order("created_at",{ascending:true}).limit(100);
+
+ const {data,error}=await client.from("messages")
+  .select("*")
+  .eq("room_id",currentRoom.id)
+  .order("created_at",{ascending:true})
+  .limit(100);
+
  if(error){$("messages").textContent=error.message;return}
- const ids=[...new Set((data||[]).map(m=>m.sender_id))];
- let profiles={};if(ids.length){const p=await client.from("profiles").select("id,username").in("id",ids);(p.data||[]).forEach(x=>profiles[x.id]=x.username)}
- const byId={};(data||[]).forEach(m=>byId[m.id]=m);
+
+ const {data:hidden,error:hiddenError}=await client.from("hidden_messages")
+  .select("message_id")
+  .eq("user_id",currentUser.id)
+  .eq("message_type","world");
+
+ if(hiddenError){$("messages").textContent=hiddenError.message;return}
+
+ const hiddenIds=new Set((hidden||[]).map(x=>x.message_id));
+ const visible=(data||[]).filter(m=>!hiddenIds.has(m.id));
+
+ const ids=[...new Set(visible.map(m=>m.sender_id))];
+ let profiles={};
+
+ if(ids.length){
+  const p=await client.from("profiles").select("id,username").in("id",ids);
+  (p.data||[]).forEach(x=>profiles[x.id]=x.username);
+ }
+
+ const byId={};
+ visible.forEach(m=>byId[m.id]=m);
+
  $("messages").innerHTML="";
- (data||[]).forEach(m=>{
-  const el=document.createElement("div");el.className="msg"+(m.sender_id===currentUser.id?" mine":"");
-  const meta=document.createElement("div");meta.className="meta";meta.textContent=(profiles[m.sender_id]||"Member")+" · "+new Date(m.created_at).toLocaleString();
+
+ visible.forEach(m=>{
+  const el=document.createElement("div");
+  el.className="msg"+(m.sender_id===currentUser.id?" mine":"");
+
+  const meta=document.createElement("div");
+  meta.className="meta";
+  meta.textContent=(profiles[m.sender_id]||"Member")+" · "+new Date(m.created_at).toLocaleString();
   el.appendChild(meta);
-  if(m.reply_to&&byId[m.reply_to]){const r=document.createElement("div");r.className="reply-ref";r.textContent="Replying to: "+byId[m.reply_to].content.slice(0,100);el.appendChild(r)}
-  const p=document.createElement("p");p.textContent=m.content;el.appendChild(p);
-  const rb=document.createElement("button");rb.className="secondary";rb.style.cssText="padding:5px 9px;margin-top:8px;font-size:11px";rb.textContent="Reply";rb.onclick=()=>{replyTo=m;$("replybar").style.display="block";$("replybar").textContent="Replying to "+(profiles[m.sender_id]||"Member")+": "+m.content.slice(0,70)+"  ·  Cancel";$("replybar").onclick=()=>{replyTo=null;$("replybar").style.display="none"}};el.appendChild(rb);
+
+  if(m.reply_to&&byId[m.reply_to]){
+   const r=document.createElement("div");
+   r.className="reply-ref";
+   r.textContent="Replying to: "+byId[m.reply_to].content.slice(0,100);
+   el.appendChild(r);
+  }
+
+  const p=document.createElement("p");
+  p.textContent=m.content;
+  el.appendChild(p);
+
+  const rb=document.createElement("button");
+  rb.className="secondary";
+  rb.style.cssText="padding:5px 9px;margin-top:8px;font-size:11px";
+  rb.textContent="Reply";
+  rb.onclick=()=>{
+   replyTo=m;
+   $("replybar").style.display="block";
+   $("replybar").textContent="Replying to "+(profiles[m.sender_id]||"Member")+": "+m.content.slice(0,70)+"  ·  Cancel";
+   $("replybar").onclick=()=>{
+    replyTo=null;
+    $("replybar").style.display="none";
+   };
+  };
+  el.appendChild(rb);
+
+  if(m.sender_id===currentUser.id){
+   const del=document.createElement("button");
+   del.className="secondary";
+   del.style.cssText="padding:5px 9px;margin:8px 0 0 6px;font-size:11px";
+   del.textContent="Delete";
+   del.onclick=async()=>{
+    if(!confirm("Delete this message from your screen?"))return;
+    const result=await client.from("hidden_messages").insert({
+     user_id:currentUser.id,
+     message_id:m.id,
+     message_type:"world"
+    });
+    if(result.error){alert(result.error.message);return}
+    await loadMessages();
+   };
+   el.appendChild(del);
+
+   const age=Date.now()-new Date(m.created_at).getTime();
+   if(age<20000){
+    const unsend=document.createElement("button");
+    unsend.className="secondary";
+    unsend.style.cssText="padding:5px 9px;margin:8px 0 0 6px;font-size:11px";
+    unsend.textContent="Unsend";
+    unsend.onclick=async()=>{
+     if(!confirm("Unsend this message for everyone?"))return;
+     const result=await client.from("messages")
+      .delete()
+      .eq("id",m.id)
+      .eq("sender_id",currentUser.id);
+     if(result.error){alert(result.error.message);return}
+     await loadMessages();
+    };
+    el.appendChild(unsend);
+    setTimeout(()=>unsend.remove(),20000-age);
+   }
+  }
+
   $("messages").appendChild(el);
  });
+
  $("messages").scrollTop=$("messages").scrollHeight;
+}
+
 }
 $("send").onclick=sendMessage;$("messageinput").addEventListener("keydown",e=>{if(e.key==="Enter")sendMessage()});
 async function sendMessage(){
