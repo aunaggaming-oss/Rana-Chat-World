@@ -206,7 +206,8 @@ async function loadRooms(){
  data.forEach(room=>{const b=document.createElement("button");b.className="room"+(currentRoom&&currentRoom.id===room.id?" active":"");b.textContent=(room.is_public?"# ":"🔒 ")+room.name;b.onclick=()=>selectRoom(room);$("roomlist").appendChild(b)});
 }
 async function selectRoom(room){
- currentRoom=room;$("roomtitle").textContent=room.name;$("roomdesc").textContent=room.description|| (room.is_public?"Public room":"Private room");
+ currentPrivateChat=null;
+currentRoom=room;$("roomtitle").textContent=room.name;
  await loadRooms();await loadMessages();
  if(channel)await client.removeChannel(channel);
  channel=client.channel("room-"+room.id).on("postgres_changes",{event:"*",schema:"public",table:"messages",filter:"room_id=eq."+room.id},()=>loadMessages()).subscribe();
@@ -232,30 +233,37 @@ async function loadMessages(){
 }
 $("send").onclick=sendMessage;$("messageinput").addEventListener("keydown",e=>{if(e.key==="Enter")sendMessage()});
 async function sendMessage(){
- const content=$("messageinput").value.trim();if(!content||!currentRoom)return;
+ const content=$("messageinput").value.trim();
+ if(!content)return;
+
  $("send").disabled=true;
- const result=await client.from("messages").insert({room_id:currentRoom.id,sender_id:currentUser.id,content,reply_to:replyTo?replyTo.id:null});
+ let result;
+
+ if(currentPrivateChat){
+   result=await client.from("private_messages").insert({
+     chat_id:currentPrivateChat.id,
+     sender_id:currentUser.id,
+     content
+   });
+ }else if(currentRoom){
+   result=await client.from("messages").insert({
+     room_id:currentRoom.id,
+     sender_id:currentUser.id,
+     content,
+     reply_to:replyTo?replyTo.id:null
+   });
+ }else{
+   $("send").disabled=false;
+   return;
+ }
+
  $("send").disabled=false;
  if(result.error){alert(result.error.message);return}
- $("messageinput").value="";replyTo=null;$("replybar").style.display="none";await loadMessages();
+
+ $("messageinput").value="";
+ replyTo=null;
+ $("replybar").style.display="none";
+
+ if(currentPrivateChat) await loadPrivateMessages();
+ else await loadMessages();
 }
-$("newroom").onclick=async()=>{
- const name=prompt("Room name (3–30 characters):");if(!name||name.trim().length<3)return;
- const isPublic=confirm("Make this a PUBLIC room? Choose Cancel for a private room.");
- const {data,error}=await client.from("rooms").insert({name:name.trim().slice(0,30),description:isPublic?"Public community room":"Private room",is_public:isPublic,created_by:currentUser.id}).select().single();
- if(error){alert(error.message);return}
- if(!isPublic){const add=await client.from("room_members").insert({room_id:data.id,user_id:currentUser.id});if(add.error){alert(add.error.message);return}}
- await selectRoom(data);
-};
-async function showApp(user){
- currentUser=user;$("authbox").classList.add("hidden");$("chatapp").classList.remove("hidden");$("logout").classList.remove("hidden");
- $("whoami").textContent="Signed in"; 
- try{const room=await ensureGeneralRoom();await selectRoom(room);await loadPrivateChats()}catch(e){$("messages").textContent="Could not load rooms: "+e.message}
-}
-$("logout").onclick=async()=>{if(channel)await client.removeChannel(channel);await client.auth.signOut();location.reload()};
-if(setupClient()){
- client.auth.getSession().then(({data})=>{if(data.session)showApp(data.session.user)});
- client.auth.onAuthStateChange((_event,session)=>{if(session&&!currentUser)showApp(session.user)});
-}
-</script>
-</body></html>
