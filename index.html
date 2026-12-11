@@ -325,7 +325,6 @@ async function loadMessages(){
  $("messages").scrollTop=$("messages").scrollHeight;
 }
 
-}
 $("send").onclick=sendMessage;$("messageinput").addEventListener("keydown",e=>{if(e.key==="Enter")sendMessage()});
 async function sendMessage(){
  const content=$("messageinput").value.trim();
